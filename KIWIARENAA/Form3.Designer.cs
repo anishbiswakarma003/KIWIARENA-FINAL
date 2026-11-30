@@ -48,10 +48,12 @@ namespace KIWIARENAA
             this.lblPageSubtitle = new System.Windows.Forms.Label();
             this.lblPageTitle = new System.Windows.Forms.Label();
             this.panelContentHost = new System.Windows.Forms.Panel();
+            this.pictureBox1 = new System.Windows.Forms.PictureBox();
             this.panelSidebar.SuspendLayout();
             this.panelSidebarFooter.SuspendLayout();
             this.panelSidebarBrand.SuspendLayout();
             this.panelTopBar.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).BeginInit();
             this.SuspendLayout();
             // 
             // panelSidebar
@@ -104,6 +106,7 @@ namespace KIWIARENAA
             // panelSidebarBrand
             // 
             this.panelSidebarBrand.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(8)))), ((int)(((byte)(14)))), ((int)(((byte)(32)))));
+            this.panelSidebarBrand.Controls.Add(this.pictureBox1);
             this.panelSidebarBrand.Controls.Add(this.lblBrandTag);
             this.panelSidebarBrand.Dock = System.Windows.Forms.DockStyle.Top;
             this.panelSidebarBrand.Location = new System.Drawing.Point(0, 0);
@@ -115,7 +118,7 @@ namespace KIWIARENAA
             // 
             this.lblBrandTag.Font = new System.Drawing.Font("Segoe UI", 8.5F, System.Drawing.FontStyle.Bold);
             this.lblBrandTag.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(240)))), ((int)(((byte)(84)))), ((int)(((byte)(35)))));
-            this.lblBrandTag.Location = new System.Drawing.Point(22, 51);
+            this.lblBrandTag.Location = new System.Drawing.Point(22, 68);
             this.lblBrandTag.Name = "lblBrandTag";
             this.lblBrandTag.Size = new System.Drawing.Size(240, 23);
             this.lblBrandTag.TabIndex = 0;
@@ -209,6 +212,15 @@ namespace KIWIARENAA
             this.panelContentHost.Size = new System.Drawing.Size(1446, 836);
             this.panelContentHost.TabIndex = 0;
             // 
+            // pictureBox1
+            // 
+            this.pictureBox1.Image = global::KIWIARENAA.Properties.Resources.lo;
+            this.pictureBox1.Location = new System.Drawing.Point(0, 0);
+            this.pictureBox1.Name = "pictureBox1";
+            this.pictureBox1.Size = new System.Drawing.Size(280, 65);
+            this.pictureBox1.TabIndex = 1;
+            this.pictureBox1.TabStop = false;
+            // 
             // Form3
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(8F, 16F);
@@ -227,8 +239,11 @@ namespace KIWIARENAA
             this.panelSidebarBrand.ResumeLayout(false);
             this.panelTopBar.ResumeLayout(false);
             this.panelTopBar.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).EndInit();
             this.ResumeLayout(false);
 
         }
+
+        private PictureBox pictureBox1;
     }
 }

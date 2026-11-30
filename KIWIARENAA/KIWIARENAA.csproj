@@ -156,5 +156,11 @@
   <ItemGroup>
     <None Include="Resources\project official logo.png" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Resources\HARSHDEEEEE.jpg" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Resources\lo.png" />
+  </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>
