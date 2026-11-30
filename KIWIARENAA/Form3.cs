@@ -51,10 +51,20 @@ namespace KIWIARENAA
             InitializeComponent();
             ConfigureHttpHeaders();
             LoadMatchesFromCsv();
+            LoadIssuedTicketsFromCsv();
             SeedInitialNotifications();
             BuildSidebarNavigation();
             WireTopBarEvents();
             NavigateTo("Home");
+        }
+
+        public Form3(string userName, string userEmail) : this()
+        {
+            if (!string.IsNullOrWhiteSpace(userName))
+                accountName = userName.Trim();
+            if (!string.IsNullOrWhiteSpace(userEmail))
+                accountEmail = userEmail.Trim();
+            UpdateNavBadges();
         }
 
         private void ConfigureHttpHeaders()
@@ -80,7 +90,7 @@ namespace KIWIARENAA
             UpdateNavBadges();
         }
 
-        private string ResolveMatchesCsvPath()
+        private string ResolveDataFilePath(string fileName)
         {
             string[] candidateRoots =
             {
@@ -93,13 +103,13 @@ namespace KIWIARENAA
                 DirectoryInfo current = new DirectoryInfo(root);
                 for (int depth = 0; depth < 7 && current != null; depth++)
                 {
-                    string directCandidate = Path.Combine(current.FullName, "Data", "matches.csv");
+                    string directCandidate = Path.Combine(current.FullName, "Data", fileName);
                     if (File.Exists(directCandidate))
                     {
                         return directCandidate;
                     }
 
-                    string nestedProjectCandidate = Path.Combine(current.FullName, "KIWIARENAA", "Data", "matches.csv");
+                    string nestedProjectCandidate = Path.Combine(current.FullName, "KIWIARENAA", "Data", fileName);
                     if (File.Exists(nestedProjectCandidate))
                     {
                         return nestedProjectCandidate;
@@ -115,7 +125,7 @@ namespace KIWIARENAA
         private void LoadMatchesFromCsv()
         {
             allMatches.Clear();
-            string csvPath = ResolveMatchesCsvPath();
+            string csvPath = ResolveDataFilePath("matches.csv");
 
             if (string.IsNullOrWhiteSpace(csvPath) || !File.Exists(csvPath))
             {
@@ -163,6 +173,134 @@ namespace KIWIARENAA
             }
         }
 
+        private void LoadIssuedTicketsFromCsv()
+        {
+            string ticketsCsv = ResolveDataFilePath("issued_tickets.csv");
+            if (string.IsNullOrWhiteSpace(ticketsCsv) || !File.Exists(ticketsCsv))
+            {
+                return;
+            }
+
+            purchasedTickets.Clear();
+            string[] lines = File.ReadAllLines(ticketsCsv);
+            for (int i = 1; i < lines.Length; i++)
+            {
+                if (string.IsNullOrWhiteSpace(lines[i])) continue;
+                string[] cols = lines[i].Split(',');
+                if (cols.Length < 7) continue;
+
+                int qty = int.TryParse(cols[4].Trim(), out int parsedQty) ? parsedQty : 1;
+                decimal total = decimal.TryParse(cols[5].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal parsedTotal) ? parsedTotal : 0m;
+
+                purchasedTickets.Add(new TicketRecord
+                {
+                    TicketCode = cols[0].Trim(),
+                    MatchTitle = cols[1].Trim(),
+                    Venue = cols[2].Trim(),
+                    SeatingZone = cols[3].Trim(),
+                    Quantity = qty,
+                    TotalPaid = total,
+                    PurchasedAt = cols[6].Trim()
+                });
+            }
+        }
+
+        // ==================== FULL END-TO-END NAVIGATION WIRING ====================
+        private decimal GetEffectivePrice(MatchRecord match)
+        {
+            return blackFridayActive ? Math.Round(match.Price * 0.75m, 2) : match.Price;
+        }
+
+        private void OpenSeatSelectionForMatch(MatchRecord match)
+        {
+            if (match == null) return;
+
+            decimal effectivePrice = GetEffectivePrice(match);
+            AddNotification($"Opening stadium map for {match.Title} ({match.Venue})...");
+
+            try
+            {
+                using (Form4 seatForm = new Form4(
+                    match.Title,
+                    match.Teams,
+                    match.Sport,
+                    match.Venue,
+                    match.City,
+                    match.Date,
+                    match.Time,
+                    match.HighlightPlayer,
+                    effectivePrice))
+                {
+                    seatForm.ShowDialog(this);
+                }
+            }
+            catch
+            {
+                using (Form4 seatForm = new Form4())
+                {
+                    seatForm.ShowDialog(this);
+                }
+            }
+
+            LoadIssuedTicketsFromCsv();
+            UpdateNavBadges();
+            if (currentSection == "My Tickets")
+            {
+                NavigateTo("My Tickets");
+            }
+        }
+
+        private void OpenAdvancedSearchForm()
+        {
+            using (Form8 searchForm = new Form8())
+            {
+                searchForm.ShowDialog(this);
+            }
+
+            LoadIssuedTicketsFromCsv();
+            UpdateNavBadges();
+        }
+
+        private void OpenQrTicketViewer()
+        {
+            using (Form7 ticketForm = new Form7())
+            {
+                ticketForm.ShowDialog(this);
+            }
+        }
+
+        private void OpenCheckoutForCartItem(CartItem item)
+        {
+            if (item == null) return;
+
+            decimal subtotal = Math.Round(item.UnitPrice * item.Quantity, 2);
+            decimal discount = blackFridayActive ? Math.Round(subtotal * 0.25m, 2) : 0m;
+            decimal bookingFee = Math.Round((subtotal - discount) * 0.05m, 2);
+
+            using (Form6 paymentForm = new Form6(
+                item.Match.Title,
+                $"{item.Match.Venue}, {item.Match.City}",
+                "General Stand",
+                item.Quantity,
+                item.UnitPrice,
+                discount,
+                bookingFee,
+                420,
+                500,
+                18400,
+                22000))
+            {
+                if (paymentForm.ShowDialog(this) == DialogResult.OK || paymentForm.PaymentCompleted)
+                {
+                    cartItems.Remove(item);
+                    LoadIssuedTicketsFromCsv();
+                    AddNotification($"Payment confirmed for {item.Match.Title}!");
+                    NavigateTo("My Tickets");
+                }
+            }
+        }
+
+        // ==================== SIDEBAR & TOP BAR ====================
         private void BuildSidebarNavigation()
         {
             flowNavButtons.Controls.Clear();
@@ -173,6 +311,7 @@ namespace KIWIARENAA
                 "Home",
                 "Sports",
                 "Matches",
+                "Advanced Search",
                 "My Cart",
                 "My Tickets",
                 "Notifications",
@@ -184,6 +323,7 @@ namespace KIWIARENAA
                 "🏠",
                 "🏆",
                 "🎟️",
+                "🔍",
                 "🛒",
                 "🎫",
                 "🔔",
@@ -195,8 +335,8 @@ namespace KIWIARENAA
                 string sec = sections[i];
                 Button btn = new Button
                 {
-                    Size = new Size(220, 44),
-                    Margin = new Padding(0, 0, 0, 6),
+                    Size = new Size(220, 42),
+                    Margin = new Padding(0, 0, 0, 5),
                     FlatStyle = FlatStyle.Flat,
                     TextAlign = ContentAlignment.MiddleLeft,
                     Font = new Font("Segoe UI", 10F, FontStyle.Bold),
@@ -207,7 +347,17 @@ namespace KIWIARENAA
                     Text = "  " + icons[i] + "   " + sec
                 };
                 btn.FlatAppearance.BorderSize = 0;
-                btn.Click += (s, e) => NavigateTo(sec);
+                btn.Click += (s, e) =>
+                {
+                    if (sec == "Advanced Search")
+                    {
+                        OpenAdvancedSearchForm();
+                    }
+                    else
+                    {
+                        NavigateTo(sec);
+                    }
+                };
 
                 flowNavButtons.Controls.Add(btn);
                 navButtons[sec] = btn;
@@ -251,7 +401,14 @@ namespace KIWIARENAA
             btnQuickSearch.Click += (s, e) =>
             {
                 currentSearchText = txtQuickSearch.Text.Trim();
-                NavigateTo("Matches");
+                if (string.IsNullOrWhiteSpace(currentSearchText))
+                {
+                    OpenAdvancedSearchForm();
+                }
+                else
+                {
+                    NavigateTo("Matches");
+                }
             };
 
             txtQuickSearch.KeyDown += (s, e) =>
@@ -297,7 +454,7 @@ namespace KIWIARENAA
             {
                 case "Home":
                     lblPageTitle.Text = "Home";
-                    lblPageSubtitle.Text = "Featured matches, About KIWIARENA, Blogs & News, Highlights, Players & Black Friday Sale";
+                    lblPageSubtitle.Text = "Featured matches, Upcoming Fixtures, Blogs & News, Highlights, Players & Black Friday Sale";
                     BuildHomeView();
                     break;
 
@@ -321,7 +478,7 @@ namespace KIWIARENAA
 
                 case "My Tickets":
                     lblPageTitle.Text = "My Tickets";
-                    lblPageSubtitle.Text = "Your confirmed and purchased KIWIARENA match tickets";
+                    lblPageSubtitle.Text = "Your confirmed and purchased KIWIARENA match tickets & QR passes";
                     BuildTicketsView();
                     break;
 
@@ -364,7 +521,7 @@ namespace KIWIARENAA
             Label lblBfTitle = new Label
             {
                 Location = new Point(22, 16),
-                Size = new Size(820, 34),
+                Size = new Size(760, 34),
                 Font = new Font("Segoe UI", 16F, FontStyle.Bold),
                 ForeColor = colorGold,
                 Text = blackFridayActive
@@ -375,7 +532,7 @@ namespace KIWIARENAA
             Label lblBfDesc = new Label
             {
                 Location = new Point(24, 54),
-                Size = new Size(820, 36),
+                Size = new Size(760, 36),
                 Font = new Font("Segoe UI", 10F),
                 ForeColor = Color.White,
                 Text = "Save 25% automatically across Rugby Union, Cricket, Football, Basketball, Netball, Rugby League, Motorsport & Tennis."
@@ -383,25 +540,40 @@ namespace KIWIARENAA
 
             Button btnBrowseBf = new Button
             {
-                Location = new Point(940, 32),
-                Size = new Size(210, 44),
+                Location = new Point(800, 32),
+                Size = new Size(175, 44),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = colorOrange,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
-                Text = "Shop Sale Matches →"
+                Text = "All Matches →"
             };
             btnBrowseBf.FlatAppearance.BorderSize = 0;
             btnBrowseBf.Click += (s, e) => NavigateTo("Matches");
 
-            bfBanner.Controls.AddRange(new Control[] { lblBfTitle, lblBfDesc, btnBrowseBf });
+            Button btnAdvSearchBanner = new Button
+            {
+                Location = new Point(985, 32),
+                Size = new Size(175, 44),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = colorNavyElevated,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Text = "🔍 Filter & Date"
+            };
+            btnAdvSearchBanner.FlatAppearance.BorderSize = 0;
+            btnAdvSearchBanner.Click += (s, e) => OpenAdvancedSearchForm();
+
+            bfBanner.Controls.AddRange(new Control[] { lblBfTitle, lblBfDesc, btnBrowseBf, btnAdvSearchBanner });
             root.Controls.Add(bfBanner);
 
-            root.Controls.Add(CreateSectionHeader("⭐ Featured Matches", "Top stadium fixtures across Auckland, Wellington, Christchurch, Hamilton & Dunedin"));
+            // Featured Matches
+            root.Controls.Add(CreateSectionHeader("⭐ Featured Matches", "Click 'Select Ticket' on any fixture to open the Stadium Seat Map"));
             FlowLayoutPanel featuredRow = new FlowLayoutPanel
             {
-                Size = new Size(1200, 340),
+                Size = new Size(1200, 355),
                 Margin = new Padding(0, 0, 0, 20),
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true,
@@ -415,6 +587,29 @@ namespace KIWIARENAA
             }
             root.Controls.Add(featuredRow);
 
+            // Upcoming Matches Section
+            root.Controls.Add(CreateSectionHeader("📅 Upcoming Matches", "Next scheduled fixtures across Aotearoa stadiums — book seats now"));
+            FlowLayoutPanel upcomingRow = new FlowLayoutPanel
+            {
+                Size = new Size(1200, 355),
+                Margin = new Padding(0, 0, 0, 20),
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                BackColor = Color.Transparent
+            };
+
+            List<MatchRecord> upcoming = allMatches
+                .Where(m => !featured.Any(f => f.Id == m.Id))
+                .Take(4)
+                .ToList();
+
+            foreach (MatchRecord m in upcoming)
+            {
+                upcomingRow.Controls.Add(CreateMatchCard(m));
+            }
+            root.Controls.Add(upcomingRow);
+
+            // Highlight Players
             root.Controls.Add(CreateSectionHeader("🌟 Highlight Players", "Star athletes lighting up New Zealand arenas & stadiums"));
             FlowLayoutPanel playersRow = new FlowLayoutPanel
             {
@@ -437,6 +632,7 @@ namespace KIWIARENAA
             }
             root.Controls.Add(playersRow);
 
+            // Highlights & Blogs/News
             FlowLayoutPanel infoRow = new FlowLayoutPanel
             {
                 Size = new Size(1200, 260),
@@ -471,7 +667,7 @@ namespace KIWIARENAA
                 Size = new Size(540, 28),
                 Font = new Font("Segoe UI", 13F, FontStyle.Bold),
                 ForeColor = colorGold,
-                Text = "⚡ Highlight Matches"
+                Text = "⚡ Highlight Matches (Click to Select Seats)"
             };
             box.Controls.Add(title);
 
@@ -479,14 +675,17 @@ namespace KIWIARENAA
             int y = 50;
             foreach (MatchRecord m in topHighlights)
             {
+                MatchRecord captured = m;
                 Label row = new Label
                 {
                     Location = new Point(18, y),
                     Size = new Size(548, 40),
                     Font = new Font("Segoe UI", 9.5F),
                     ForeColor = Color.White,
+                    Cursor = Cursors.Hand,
                     Text = $"{m.Symbol} {m.Title} ({m.Teams}) — {m.Venue}, {m.City} [{m.Date}]"
                 };
+                row.Click += (s, e) => OpenSeatSelectionForMatch(captured);
                 box.Controls.Add(row);
                 y += 45;
             }
@@ -519,7 +718,7 @@ namespace KIWIARENAA
                 "• Eden Park & Sky Stadium announce expanded fan zones for summer fixtures.",
                 "• Super Rugby Pacific & A-League NZ derby ticket demand surges nationwide.",
                 "• ASB Classic & Summer T20 fixtures bring top international stars to NZ.",
-                "• Digital matchday pass tips: instant access inside My Tickets."
+                "• Digital matchday pass tips: instant QR access inside My Tickets."
             };
 
             int y = 52;
@@ -573,7 +772,7 @@ namespace KIWIARENAA
                 Size = new Size(1005, 75),
                 Font = new Font("Segoe UI", 9.8F),
                 ForeColor = colorTextMuted,
-                Text = "KIWIARENA is your all-in-one New Zealand sports ticketing and matchday companion. Browse 105+ fixtures across Rugby Union, Cricket, Football, Basketball, Netball, Rugby League, Motorsport, and Tennis, filter by venue or sport, save tickets in your cart, view purchased passes, and track live notifications."
+                Text = "KIWIARENA is your all-in-one New Zealand sports ticketing and matchday companion. Browse 105+ fixtures across Rugby Union, Cricket, Football, Basketball, Netball, Rugby League, Motorsport, and Tennis, pick interactive stadium seats, pay securely, and scan your QR ticket at the gate."
             };
 
             box.Controls.AddRange(new Control[] { picBadge, lblHeading, lblBody });
@@ -680,29 +879,33 @@ namespace KIWIARENAA
             panelContentHost.Controls.Add(root);
         }
 
-        // ==================== 3. MATCHES VIEW (SEARCH + FILTERS + 105 MATCHES) ====================
+        // ==================== 3. MATCHES VIEW ====================
         private void BuildMatchesView()
         {
+            panelContentHost.AutoScroll = true;
+
             Panel pageHost = new Panel
             {
-                Location = new Point(20, 16),
-                Size = new Size(1210, 1800),
+                Location = new Point(14, 14),
+                MinimumSize = new Size(1124, 0),
+                MaximumSize = new Size(1124, 0),
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Color.Transparent
             };
 
             Panel filterBar = new Panel
             {
                 Location = new Point(0, 0),
-                Size = new Size(1180, 72),
+                Size = new Size(1124, 72),
                 BackColor = colorNavyCard
             };
             filterBar.Paint += DrawCardBorder;
 
             TextBox txtMatchSearch = new TextBox
             {
-                Location = new Point(16, 19),
-                Size = new Size(320, 32),
+                Location = new Point(14, 19),
+                Size = new Size(235, 32),
                 BackColor = colorNavyElevated,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 10F),
@@ -711,8 +914,8 @@ namespace KIWIARENAA
 
             ComboBox cmbSport = new ComboBox
             {
-                Location = new Point(350, 19),
-                Size = new Size(220, 32),
+                Location = new Point(259, 19),
+                Size = new Size(170, 32),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = colorNavyElevated,
                 ForeColor = Color.White,
@@ -727,8 +930,8 @@ namespace KIWIARENAA
 
             ComboBox cmbVenue = new ComboBox
             {
-                Location = new Point(584, 19),
-                Size = new Size(270, 32),
+                Location = new Point(439, 19),
+                Size = new Size(225, 32),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = colorNavyElevated,
                 ForeColor = Color.White,
@@ -743,8 +946,8 @@ namespace KIWIARENAA
 
             Button btnApplyFilter = new Button
             {
-                Location = new Point(868, 19),
-                Size = new Size(140, 34),
+                Location = new Point(674, 19),
+                Size = new Size(120, 34),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = colorOrange,
                 ForeColor = Color.White,
@@ -756,23 +959,37 @@ namespace KIWIARENAA
 
             Button btnResetFilter = new Button
             {
-                Location = new Point(1018, 19),
-                Size = new Size(140, 34),
+                Location = new Point(802, 19),
+                Size = new Size(105, 34),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = colorNavyElevated,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
-                Text = "Reset Filters"
+                Text = "Reset"
             };
             btnResetFilter.FlatAppearance.BorderSize = 0;
 
-            filterBar.Controls.AddRange(new Control[] { txtMatchSearch, cmbSport, cmbVenue, btnApplyFilter, btnResetFilter });
+            Button btnOpenForm8 = new Button
+            {
+                Location = new Point(915, 19),
+                Size = new Size(195, 34),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = colorGold,
+                ForeColor = colorNavyDark,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Text = "🔍 Date & Venue Search"
+            };
+            btnOpenForm8.FlatAppearance.BorderSize = 0;
+            btnOpenForm8.Click += (s, e) => OpenAdvancedSearchForm();
+
+            filterBar.Controls.AddRange(new Control[] { txtMatchSearch, cmbSport, cmbVenue, btnApplyFilter, btnResetFilter, btnOpenForm8 });
 
             Label lblCountHeader = new Label
             {
                 Location = new Point(0, 84),
-                Size = new Size(1180, 28),
+                Size = new Size(1124, 28),
                 Font = new Font("Segoe UI", 13.5F, FontStyle.Bold),
                 ForeColor = Color.White,
                 Text = $"Showing {allMatches.Count} of {allMatches.Count} Matches"
@@ -781,19 +998,24 @@ namespace KIWIARENAA
             Label lblCountSub = new Label
             {
                 Location = new Point(0, 114),
-                Size = new Size(1180, 22),
+                Size = new Size(1124, 22),
                 Font = new Font("Segoe UI", 9.5F),
                 ForeColor = colorTextMuted,
-                Text = "Click 'Add to Cart' to save tickets for checkout"
+                Text = "4-column match grid — scroll vertically to browse matches, click 'Select Ticket' for seats, or '+ Cart' to save"
             };
 
+            // Strictly 4 cards wide: (4 * 272px) + (3 * 12px gaps) = 1124px; grows vertically
             FlowLayoutPanel resultsGrid = new FlowLayoutPanel
             {
                 Location = new Point(0, 144),
-                Size = new Size(1200, 1600),
+                MinimumSize = new Size(1124, 0),
+                MaximumSize = new Size(1124, 0),
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true,
+                Padding = new Padding(0),
+                Margin = new Padding(0),
                 BackColor = Color.Transparent
             };
 
@@ -816,38 +1038,31 @@ namespace KIWIARENAA
                     query = query.Where(m => string.Equals($"{m.Venue} ({m.City})", selectedVenueFilter, StringComparison.OrdinalIgnoreCase));
                 }
 
-                if (!string.IsNullOrEmpty(currentSearchText))
+                if (!string.IsNullOrWhiteSpace(currentSearchText))
                 {
-                    string q = currentSearchText.ToLowerInvariant();
                     query = query.Where(m =>
-                        m.Title.ToLowerInvariant().Contains(q) ||
-                        m.Teams.ToLowerInvariant().Contains(q) ||
-                        m.Sport.ToLowerInvariant().Contains(q) ||
-                        m.Venue.ToLowerInvariant().Contains(q) ||
-                        m.City.ToLowerInvariant().Contains(q) ||
-                        m.HighlightPlayer.ToLowerInvariant().Contains(q));
+                        m.Title.IndexOf(currentSearchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        m.Teams.IndexOf(currentSearchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        m.Venue.IndexOf(currentSearchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        m.City.IndexOf(currentSearchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        m.Sport.IndexOf(currentSearchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        m.HighlightPlayer.IndexOf(currentSearchText, StringComparison.OrdinalIgnoreCase) >= 0);
                 }
 
-                List<MatchRecord> matchedList = query.ToList();
-                lblCountHeader.Text = $"Showing {matchedList.Count} of {allMatches.Count} Matches";
+                List<MatchRecord> filtered = query.ToList();
+                lblCountHeader.Text = $"Showing {filtered.Count} of {allMatches.Count} Matches";
+
+                resultsGrid.SuspendLayout();
                 resultsGrid.Controls.Clear();
-
-                if (matchedList.Count == 0)
+                for (int idx = 0; idx < filtered.Count; idx++)
                 {
-                    resultsGrid.Controls.Add(new Label
-                    {
-                        Size = new Size(1160, 60),
-                        Font = new Font("Segoe UI", 11F, FontStyle.Bold),
-                        ForeColor = colorGold,
-                        Text = "No matches found for your current search or filter selection."
-                    });
-                    return;
+                    bool isFourthInRow = ((idx + 1) % 4 == 0);
+                    Panel card = CreateMatchCard(filtered[idx]);
+                    card.Width = 272;
+                    card.Margin = new Padding(0, 0, isFourthInRow ? 0 : 12, 12);
+                    resultsGrid.Controls.Add(card);
                 }
-
-                foreach (MatchRecord m in matchedList)
-                {
-                    resultsGrid.Controls.Add(CreateMatchCard(m));
-                }
+                resultsGrid.ResumeLayout(true);
             };
 
             btnApplyFilter.Click += (s, e) => renderFilteredMatches();
@@ -862,10 +1077,6 @@ namespace KIWIARENAA
             btnResetFilter.Click += (s, e) =>
             {
                 txtMatchSearch.Text = string.Empty;
-                txtQuickSearch.Text = string.Empty;
-                currentSearchText = string.Empty;
-                selectedSportFilter = "All";
-                selectedVenueFilter = "All";
                 cmbSport.SelectedItem = "All";
                 cmbVenue.SelectedItem = "All";
                 renderFilteredMatches();
@@ -880,52 +1091,57 @@ namespace KIWIARENAA
         private void BuildCartView()
         {
             FlowLayoutPanel root = CreatePageFlowContainer();
-            root.Controls.Add(CreateSectionHeader("🛒 My Cart", "Unpurchased tickets saved in your cart"));
 
             if (cartItems.Count == 0)
             {
-                Panel emptyPanel = new Panel
+                Panel emptyBox = new Panel
                 {
-                    Size = new Size(1180, 140),
+                    Size = new Size(1180, 180),
                     BackColor = colorNavyCard
                 };
-                emptyPanel.Paint += DrawCardBorder;
+                emptyBox.Paint += DrawCardBorder;
 
                 Label lblEmpty = new Label
                 {
-                    Location = new Point(22, 24),
-                    Size = new Size(700, 32),
-                    Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+                    Location = new Point(24, 30),
+                    Size = new Size(900, 32),
+                    Font = new Font("Segoe UI", 14F, FontStyle.Bold),
                     ForeColor = Color.White,
                     Text = "Your cart is currently empty."
                 };
 
+                Label lblSub = new Label
+                {
+                    Location = new Point(24, 68),
+                    Size = new Size(900, 26),
+                    Font = new Font("Segoe UI", 10F),
+                    ForeColor = colorTextMuted,
+                    Text = "Browse matches and click 'Select Ticket' for interactive seats or '+ Cart' to save fixtures here."
+                };
+
                 Button btnGoMatches = new Button
                 {
-                    Location = new Point(22, 68),
-                    Size = new Size(190, 40),
+                    Location = new Point(24, 112),
+                    Size = new Size(200, 42),
                     FlatStyle = FlatStyle.Flat,
                     BackColor = colorOrange,
                     ForeColor = Color.White,
                     Font = new Font("Segoe UI", 10F, FontStyle.Bold),
                     Cursor = Cursors.Hand,
-                    Text = "Browse NZ Matches →"
+                    Text = "Browse Matches →"
                 };
                 btnGoMatches.FlatAppearance.BorderSize = 0;
                 btnGoMatches.Click += (s, e) => NavigateTo("Matches");
 
-                emptyPanel.Controls.AddRange(new Control[] { lblEmpty, btnGoMatches });
-                root.Controls.Add(emptyPanel);
+                emptyBox.Controls.AddRange(new Control[] { lblEmpty, lblSub, btnGoMatches });
+                root.Controls.Add(emptyBox);
                 panelContentHost.Controls.Add(root);
                 return;
             }
 
-            decimal subtotal = cartItems.Sum(i => i.UnitPrice * i.Quantity);
-            decimal discount = blackFridayActive ? Math.Round(subtotal * 0.25m, 2) : 0m;
-            decimal total = subtotal - discount;
-
             foreach (CartItem item in cartItems.ToList())
             {
+                CartItem captured = item;
                 Panel row = new Panel
                 {
                     Size = new Size(1180, 96),
@@ -934,171 +1150,82 @@ namespace KIWIARENAA
                 };
                 row.Paint += DrawCardBorder;
 
-                Label lblInfo = new Label
+                Label lblTitle = new Label
                 {
                     Location = new Point(20, 14),
-                    Size = new Size(680, 28),
-                    Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                    Size = new Size(560, 28),
+                    Font = new Font("Segoe UI", 12F, FontStyle.Bold),
                     ForeColor = Color.White,
-                    Text = $"{item.Match.Symbol} {item.Match.Title} ({item.Match.Teams})"
+                    Text = $"{captured.Match.Symbol} {captured.Match.Title} ({captured.Match.Teams})"
                 };
 
-                Label lblSub = new Label
+                Label lblMeta = new Label
                 {
-                    Location = new Point(20, 46),
-                    Size = new Size(680, 28),
+                    Location = new Point(20, 48),
+                    Size = new Size(560, 24),
                     Font = new Font("Segoe UI", 9.5F),
                     ForeColor = colorTextMuted,
-                    Text = $"{item.Match.Venue}, {item.Match.City} • {item.Match.Date} {item.Match.Time} • ${item.UnitPrice:0.00} NZD each"
+                    Text = $"📍 {captured.Match.Venue}, {captured.Match.City}  •  📅 {captured.Match.Date} {captured.Match.Time}  •  Qty: {captured.Quantity}"
                 };
 
-                Button btnMinus = new Button
+                Label lblLinePrice = new Label
                 {
-                    Location = new Point(730, 30),
-                    Size = new Size(36, 34),
-                    FlatStyle = FlatStyle.Flat,
-                    BackColor = colorNavyElevated,
-                    ForeColor = Color.White,
-                    Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                    Text = "-"
-                };
-                btnMinus.FlatAppearance.BorderSize = 0;
-                btnMinus.Click += (s, e) =>
-                {
-                    if (item.Quantity > 1)
-                    {
-                        item.Quantity--;
-                    }
-                    else
-                    {
-                        cartItems.Remove(item);
-                    }
-                    AddNotification($"Updated cart quantity for '{item.Match.Title}'.");
-                    NavigateTo("My Cart");
-                };
-
-                Label lblQty = new Label
-                {
-                    Location = new Point(772, 30),
-                    Size = new Size(46, 34),
-                    TextAlign = ContentAlignment.MiddleCenter,
-                    Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-                    ForeColor = Color.White,
-                    Text = item.Quantity.ToString()
-                };
-
-                Button btnPlus = new Button
-                {
-                    Location = new Point(824, 30),
-                    Size = new Size(36, 34),
-                    FlatStyle = FlatStyle.Flat,
-                    BackColor = colorNavyElevated,
-                    ForeColor = Color.White,
-                    Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                    Text = "+"
-                };
-                btnPlus.FlatAppearance.BorderSize = 0;
-                btnPlus.Click += (s, e) =>
-                {
-                    item.Quantity++;
-                    AddNotification($"Added another ticket for '{item.Match.Title}' to cart.");
-                    NavigateTo("My Cart");
-                };
-
-                Label lblLineTotal = new Label
-                {
-                    Location = new Point(880, 30),
-                    Size = new Size(150, 34),
-                    TextAlign = ContentAlignment.MiddleRight,
-                    Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                    Location = new Point(600, 30),
+                    Size = new Size(150, 32),
+                    Font = new Font("Segoe UI", 13F, FontStyle.Bold),
                     ForeColor = colorGold,
-                    Text = $"${item.UnitPrice * item.Quantity:0.00} NZD"
+                    Text = $"NZ${captured.Subtotal:0.00}"
                 };
+
+                Button btnPickSeats = new Button
+                {
+                    Location = new Point(765, 26),
+                    Size = new Size(155, 40),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = colorNavyElevated,
+                    ForeColor = Color.White,
+                    Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                    Cursor = Cursors.Hand,
+                    Text = "Select Seats"
+                };
+                btnPickSeats.FlatAppearance.BorderSize = 0;
+                btnPickSeats.Click += (s, e) => OpenSeatSelectionForMatch(captured.Match);
+
+                Button btnPayNow = new Button
+                {
+                    Location = new Point(930, 26),
+                    Size = new Size(145, 40),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = colorOrange,
+                    ForeColor = Color.White,
+                    Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                    Cursor = Cursors.Hand,
+                    Text = "Pay Now →"
+                };
+                btnPayNow.FlatAppearance.BorderSize = 0;
+                btnPayNow.Click += (s, e) => OpenCheckoutForCartItem(captured);
 
                 Button btnRemove = new Button
                 {
-                    Location = new Point(1050, 30),
-                    Size = new Size(105, 34),
+                    Location = new Point(1085, 26),
+                    Size = new Size(75, 40),
                     FlatStyle = FlatStyle.Flat,
-                    BackColor = Color.FromArgb(153, 27, 27),
+                    BackColor = Color.FromArgb(127, 29, 29),
                     ForeColor = Color.White,
                     Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                    Cursor = Cursors.Hand,
                     Text = "Remove"
                 };
                 btnRemove.FlatAppearance.BorderSize = 0;
                 btnRemove.Click += (s, e) =>
                 {
-                    cartItems.Remove(item);
-                    AddNotification($"Removed '{item.Match.Title}' from cart.");
+                    cartItems.Remove(captured);
                     NavigateTo("My Cart");
                 };
 
-                row.Controls.AddRange(new Control[] { lblInfo, lblSub, btnMinus, lblQty, btnPlus, lblLineTotal, btnRemove });
+                row.Controls.AddRange(new Control[] { lblTitle, lblMeta, lblLinePrice, btnPickSeats, btnPayNow, btnRemove });
                 root.Controls.Add(row);
             }
-
-            Panel summary = new Panel
-            {
-                Size = new Size(1180, 125),
-                Margin = new Padding(0, 8, 0, 24),
-                BackColor = colorNavyCard
-            };
-            summary.Paint += DrawCardBorder;
-
-            Label lblSummaryText = new Label
-            {
-                Location = new Point(22, 18),
-                Size = new Size(780, 86),
-                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-                ForeColor = Color.White,
-                Text = $"Subtotal: ${subtotal:0.00} NZD\n" +
-                       $"Black Friday Discount (25%): -${discount:0.00} NZD\n" +
-                       $"Total Due: ${total:0.00} NZD"
-            };
-
-            Button btnCheckout = new Button
-            {
-                Location = new Point(920, 38),
-                Size = new Size(230, 48),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = colorOrange,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                Text = "Checkout & Get Tickets"
-            };
-            btnCheckout.FlatAppearance.BorderSize = 0;
-            btnCheckout.Click += (s, e) =>
-            {
-                foreach (CartItem item in cartItems)
-                {
-                    decimal itemTotal = item.UnitPrice * item.Quantity;
-                    if (blackFridayActive)
-                    {
-                        itemTotal = Math.Round(itemTotal * 0.75m, 2);
-                    }
-
-                    purchasedTickets.Insert(0, new TicketRecord
-                    {
-                        TicketCode = "KA-" + Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant(),
-                        Match = item.Match,
-                        Quantity = item.Quantity,
-                        TotalPaid = itemTotal,
-                        PurchasedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
-                    });
-                }
-
-                int totalQty = cartItems.Sum(x => x.Quantity);
-                cartItems.Clear();
-
-                AddNotification($"Ticket purchase confirmed! {totalQty} ticket(s) moved to My Tickets.");
-                MessageBox.Show($"Purchase complete! {totalQty} ticket(s) are now available in My Tickets.",
-                    "KIWIARENA Checkout", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                NavigateTo("My Tickets");
-            };
-
-            summary.Controls.AddRange(new Control[] { lblSummaryText, btnCheckout });
-            root.Controls.Add(summary);
 
             panelContentHost.Controls.Add(root);
         }
@@ -1106,82 +1233,101 @@ namespace KIWIARENAA
         // ==================== 5. MY TICKETS VIEW ====================
         private void BuildTicketsView()
         {
+            LoadIssuedTicketsFromCsv();
             FlowLayoutPanel root = CreatePageFlowContainer();
-            root.Controls.Add(CreateSectionHeader("🎫 My Tickets", "All purchased tickets ready for matchday entry"));
+
+            Panel topTicketBar = new Panel
+            {
+                Size = new Size(1180, 68),
+                Margin = new Padding(0, 0, 0, 16),
+                BackColor = colorNavyCard
+            };
+            topTicketBar.Paint += DrawCardBorder;
+
+            Label lblInfo = new Label
+            {
+                Location = new Point(20, 20),
+                Size = new Size(820, 28),
+                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                ForeColor = Color.White,
+                Text = $"🎫 Issued Digital Tickets ({purchasedTickets.Count} Passes)"
+            };
+
+            Button btnOpenQrHub = new Button
+            {
+                Location = new Point(920, 14),
+                Size = new Size(240, 40),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = colorOrange,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Text = "Open Full QR Pass Viewer"
+            };
+            btnOpenQrHub.FlatAppearance.BorderSize = 0;
+            btnOpenQrHub.Click += (s, e) => OpenQrTicketViewer();
+
+            topTicketBar.Controls.AddRange(new Control[] { lblInfo, btnOpenQrHub });
+            root.Controls.Add(topTicketBar);
 
             if (purchasedTickets.Count == 0)
             {
-                Panel emptyPanel = new Panel
+                Label lblNone = new Label
                 {
-                    Size = new Size(1180, 120),
-                    BackColor = colorNavyCard
-                };
-                emptyPanel.Paint += DrawCardBorder;
-
-                Label lblEmpty = new Label
-                {
-                    Location = new Point(22, 42),
-                    Size = new Size(900, 32),
-                    Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                    Size = new Size(900, 40),
+                    Font = new Font("Segoe UI", 11F),
                     ForeColor = colorTextMuted,
-                    Text = "No purchased tickets yet. Add matches to My Cart and complete checkout to see your tickets here."
+                    Text = "No purchased tickets yet. Click 'Select Ticket' on any match to book seats and generate your QR ticket!"
                 };
-
-                emptyPanel.Controls.Add(lblEmpty);
-                root.Controls.Add(emptyPanel);
-                panelContentHost.Controls.Add(root);
-                return;
+                root.Controls.Add(lblNone);
             }
-
-            foreach (TicketRecord t in purchasedTickets)
+            else
             {
-                Panel card = new Panel
+                foreach (TicketRecord t in purchasedTickets)
                 {
-                    Size = new Size(1180, 108),
-                    Margin = new Padding(0, 0, 0, 12),
-                    BackColor = colorNavyCard
-                };
-                card.Paint += DrawCardBorder;
+                    Panel card = new Panel
+                    {
+                        Size = new Size(1180, 96),
+                        Margin = new Padding(0, 0, 0, 12),
+                        BackColor = colorNavyCard
+                    };
+                    card.Paint += DrawCardBorder;
 
-                Label lblCode = new Label
-                {
-                    Location = new Point(20, 14),
-                    Size = new Size(240, 26),
-                    Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-                    ForeColor = colorGold,
-                    Text = $"PASS ID: {t.TicketCode}"
-                };
+                    Label lblCode = new Label
+                    {
+                        Location = new Point(20, 14),
+                        Size = new Size(760, 28),
+                        Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+                        ForeColor = colorGold,
+                        Text = $"[{t.TicketCode}]  {t.MatchTitle}"
+                    };
 
-                Label lblMatch = new Label
-                {
-                    Location = new Point(20, 42),
-                    Size = new Size(760, 28),
-                    Font = new Font("Segoe UI", 11F, FontStyle.Bold),
-                    ForeColor = Color.White,
-                    Text = $"{t.Match.Symbol} {t.Match.Title} — {t.Match.Teams} ({t.Quantity}x)"
-                };
+                    Label lblDetails = new Label
+                    {
+                        Location = new Point(20, 48),
+                        Size = new Size(760, 24),
+                        Font = new Font("Segoe UI", 9.5F),
+                        ForeColor = Color.White,
+                        Text = $"📍 {t.Venue}  •  Zone: {t.SeatingZone}  •  Qty: {t.Quantity}  •  Paid: NZ${t.TotalPaid:0.00}  •  Issued: {t.PurchasedAt}"
+                    };
 
-                Label lblMeta = new Label
-                {
-                    Location = new Point(20, 72),
-                    Size = new Size(880, 24),
-                    Font = new Font("Segoe UI", 9F),
-                    ForeColor = colorTextMuted,
-                    Text = $"Venue: {t.Match.Venue}, {t.Match.City} | Match Date: {t.Match.Date} {t.Match.Time} | Purchased: {t.PurchasedAt}"
-                };
+                    Button btnViewQr = new Button
+                    {
+                        Location = new Point(960, 26),
+                        Size = new Size(195, 42),
+                        FlatStyle = FlatStyle.Flat,
+                        BackColor = colorOrange,
+                        ForeColor = Color.White,
+                        Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                        Cursor = Cursors.Hand,
+                        Text = "Show QR Ticket →"
+                    };
+                    btnViewQr.FlatAppearance.BorderSize = 0;
+                    btnViewQr.Click += (s, e) => OpenQrTicketViewer();
 
-                Label lblPaid = new Label
-                {
-                    Location = new Point(920, 36),
-                    Size = new Size(230, 34),
-                    TextAlign = ContentAlignment.MiddleRight,
-                    Font = new Font("Segoe UI", 12F, FontStyle.Bold),
-                    ForeColor = Color.FromArgb(74, 222, 128),
-                    Text = $"PAID ${t.TotalPaid:0.00} NZD"
-                };
-
-                card.Controls.AddRange(new Control[] { lblCode, lblMatch, lblMeta, lblPaid });
-                root.Controls.Add(card);
+                    card.Controls.AddRange(new Control[] { lblCode, lblDetails, btnViewQr });
+                    root.Controls.Add(card);
+                }
             }
 
             panelContentHost.Controls.Add(root);
@@ -1191,63 +1337,27 @@ namespace KIWIARENAA
         private void BuildNotificationsView()
         {
             FlowLayoutPanel root = CreatePageFlowContainer();
-            root.Controls.Add(CreateSectionHeader("🔔 Notifications", "Activity log for your actions across KIWIARENA"));
-
-            Button btnClear = new Button
+            foreach (string msg in notifications)
             {
-                Size = new Size(160, 36),
-                Margin = new Padding(0, 0, 0, 14),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = colorNavyElevated,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                Text = "Clear Notifications"
-            };
-            btnClear.FlatAppearance.BorderSize = 0;
-            btnClear.Click += (s, e) =>
-            {
-                notifications.Clear();
-                NavigateTo("Notifications");
-            };
-            root.Controls.Add(btnClear);
-
-            if (notifications.Count == 0)
-            {
-                Label lblNone = new Label
+                Panel item = new Panel
                 {
-                    Size = new Size(1180, 40),
-                    Font = new Font("Segoe UI", 10.5F),
-                    ForeColor = colorTextMuted,
-                    Text = "No notifications right now."
+                    Size = new Size(1180, 56),
+                    Margin = new Padding(0, 0, 0, 10),
+                    BackColor = colorNavyCard
                 };
-                root.Controls.Add(lblNone);
-            }
-            else
-            {
-                foreach (string note in notifications)
+                item.Paint += DrawCardBorder;
+
+                Label lbl = new Label
                 {
-                    Panel row = new Panel
-                    {
-                        Size = new Size(1180, 54),
-                        Margin = new Padding(0, 0, 0, 10),
-                        BackColor = colorNavyCard
-                    };
-                    row.Paint += DrawCardBorder;
-
-                    Label lbl = new Label
-                    {
-                        Location = new Point(18, 14),
-                        Size = new Size(1140, 26),
-                        Font = new Font("Segoe UI", 10F),
-                        ForeColor = Color.White,
-                        Text = note
-                    };
-                    row.Controls.Add(lbl);
-                    root.Controls.Add(row);
-                }
+                    Location = new Point(18, 16),
+                    Size = new Size(1140, 24),
+                    Font = new Font("Segoe UI", 10F),
+                    ForeColor = Color.White,
+                    Text = "🔔  " + msg
+                };
+                item.Controls.Add(lbl);
+                root.Controls.Add(item);
             }
-
             panelContentHost.Controls.Add(root);
         }
 
@@ -1255,150 +1365,112 @@ namespace KIWIARENAA
         private void BuildAccountView()
         {
             FlowLayoutPanel root = CreatePageFlowContainer();
-            root.Controls.Add(CreateSectionHeader("👤 My Account", "View account details, edit your display name, and upload your photo"));
-
-            Panel profileCard = new Panel
+            Panel card = new Panel
             {
-                Size = new Size(1180, 360),
+                Size = new Size(1180, 320),
                 BackColor = colorNavyCard
             };
-            profileCard.Paint += DrawCardBorder;
+            card.Paint += DrawCardBorder;
 
             PictureBox picAvatar = new PictureBox
             {
                 Location = new Point(26, 26),
-                Size = new Size(140, 140),
+                Size = new Size(120, 120),
                 SizeMode = PictureBoxSizeMode.Zoom,
-                Image = accountAvatar ?? CreateFallbackSportsGraphic(accountName, "MEMBER", "👤", colorOrange)
+                Image = accountAvatar ?? CreateFallbackSportsGraphic(accountName, "NZ FAN", "👤", colorOrange)
             };
 
             Button btnUploadPhoto = new Button
             {
-                Location = new Point(26, 178),
-                Size = new Size(140, 36),
+                Location = new Point(26, 158),
+                Size = new Size(120, 34),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = colorNavyElevated,
                 ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
-                Text = "Add / Change Photo"
+                Text = "Upload Photo"
             };
             btnUploadPhoto.FlatAppearance.BorderSize = 0;
 
-            Label lblNameField = new Label
+            TextBox txtName = new TextBox
             {
-                Location = new Point(196, 28),
-                Size = new Size(300, 24),
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                ForeColor = colorTextMuted,
-                Text = "Display Name"
-            };
-
-            TextBox txtEditName = new TextBox
-            {
-                Location = new Point(196, 56),
-                Size = new Size(360, 34),
+                Location = new Point(180, 46),
+                Size = new Size(360, 30),
                 BackColor = colorNavyElevated,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 10.5F),
                 Text = accountName
             };
 
-            Label lblEmailInfo = new Label
+            TextBox txtEmail = new TextBox
             {
-                Location = new Point(196, 108),
-                Size = new Size(520, 26),
-                Font = new Font("Segoe UI", 10F),
+                Location = new Point(180, 106),
+                Size = new Size(360, 30),
+                BackColor = colorNavyElevated,
                 ForeColor = Color.White,
-                Text = $"Email: {accountEmail}"
+                Font = new Font("Segoe UI", 10.5F),
+                Text = accountEmail
             };
 
-            Label lblCityInfo = new Label
+            TextBox txtCity = new TextBox
             {
-                Location = new Point(196, 138),
-                Size = new Size(520, 26),
-                Font = new Font("Segoe UI", 10F),
+                Location = new Point(180, 166),
+                Size = new Size(360, 30),
+                BackColor = colorNavyElevated,
                 ForeColor = Color.White,
-                Text = $"Location: {accountCity}"
+                Font = new Font("Segoe UI", 10.5F),
+                Text = accountCity
             };
 
-            Label lblStatsInfo = new Label
+            Button btnSaveProfile = new Button
             {
-                Location = new Point(196, 168),
-                Size = new Size(650, 26),
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                ForeColor = colorGold,
-                Text = $"Cart Items: {cartItems.Sum(x => x.Quantity)}  •  Purchased Tickets: {purchasedTickets.Sum(x => x.Quantity)}"
-            };
-
-            Button btnSaveAccount = new Button
-            {
-                Location = new Point(196, 215),
-                Size = new Size(180, 40),
+                Location = new Point(180, 224),
+                Size = new Size(180, 42),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = colorOrange,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 10F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
-                Text = "Save Changes"
+                Text = "Save Profile"
             };
-            btnSaveAccount.FlatAppearance.BorderSize = 0;
+            btnSaveProfile.FlatAppearance.BorderSize = 0;
 
             btnUploadPhoto.Click += (s, e) =>
             {
-                using (OpenFileDialog ofd = new OpenFileDialog())
+                using (OpenFileDialog ofd = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp" })
                 {
-                    ofd.Title = "Select Profile Photo";
-                    ofd.Filter = "Image Files|*.jpg;*.jpeg;*.png;*.bmp";
                     if (ofd.ShowDialog() == DialogResult.OK)
                     {
-                        using (Image temp = Image.FromFile(ofd.FileName))
-                        {
-                            accountAvatar = new Bitmap(temp);
-                        }
+                        accountAvatar = Image.FromFile(ofd.FileName);
                         picAvatar.Image = accountAvatar;
-                        AddNotification("Profile photo updated in My Account.");
-                        MessageBox.Show("Profile photo updated!", "My Account", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        AddNotification("Profile avatar updated.");
                     }
                 }
             };
 
-            btnSaveAccount.Click += (s, e) =>
+            btnSaveProfile.Click += (s, e) =>
             {
-                string updated = txtEditName.Text.Trim();
-                if (string.IsNullOrEmpty(updated))
-                {
-                    MessageBox.Show("Name cannot be empty.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                accountName = updated;
-                if (accountAvatar == null)
-                {
-                    picAvatar.Image = CreateFallbackSportsGraphic(accountName, "MEMBER", "👤", colorOrange);
-                }
+                accountName = string.IsNullOrWhiteSpace(txtName.Text) ? accountName : txtName.Text.Trim();
+                accountEmail = string.IsNullOrWhiteSpace(txtEmail.Text) ? accountEmail : txtEmail.Text.Trim();
+                accountCity = string.IsNullOrWhiteSpace(txtCity.Text) ? accountCity : txtCity.Text.Trim();
                 UpdateNavBadges();
-                AddNotification($"Account display name updated to '{accountName}'.");
-                MessageBox.Show("Account details saved!", "My Account", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                AddNotification("Account details saved.");
+                MessageBox.Show("Profile updated successfully!", "KIWIARENA", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
 
-            profileCard.Controls.AddRange(new Control[]
-            {
-                picAvatar, btnUploadPhoto, lblNameField, txtEditName,
-                lblEmailInfo, lblCityInfo, lblStatsInfo, btnSaveAccount
-            });
-
-            root.Controls.Add(profileCard);
+            card.Controls.AddRange(new Control[] { picAvatar, btnUploadPhoto, txtName, txtEmail, txtCity, btnSaveProfile });
+            root.Controls.Add(card);
             panelContentHost.Controls.Add(root);
         }
 
-        // ==================== SHARED CARDS & IMAGE HELPERS ====================
+        // ==================== REUSABLE CARDS & HELPERS ====================
         private FlowLayoutPanel CreatePageFlowContainer()
         {
             return new FlowLayoutPanel
             {
-                Location = new Point(22, 18),
-                Size = new Size(1220, 2000),
+                Location = new Point(20, 16),
+                Size = new Size(1210, 2200),
                 AutoSize = true,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
@@ -1406,120 +1478,128 @@ namespace KIWIARENAA
             };
         }
 
-        private Panel CreateSectionHeader(string heading, string subtext)
+        private Panel CreateSectionHeader(string title, string subtitle)
         {
-            Panel p = new Panel
+            Panel header = new Panel
             {
                 Size = new Size(1180, 56),
-                Margin = new Padding(0, 0, 0, 12),
+                Margin = new Padding(0, 4, 0, 10),
                 BackColor = Color.Transparent
             };
 
-            Label lblTitle = new Label
+            Label lblT = new Label
             {
                 Location = new Point(0, 0),
-                Size = new Size(1160, 30),
+                Size = new Size(1180, 28),
                 Font = new Font("Segoe UI", 14F, FontStyle.Bold),
                 ForeColor = Color.White,
-                Text = heading
+                Text = title
             };
 
-            Label lblSub = new Label
+            Label lblS = new Label
             {
                 Location = new Point(0, 30),
-                Size = new Size(1160, 22),
+                Size = new Size(1180, 22),
                 Font = new Font("Segoe UI", 9.5F),
                 ForeColor = colorTextMuted,
-                Text = subtext
+                Text = subtitle
             };
 
-            p.Controls.AddRange(new Control[] { lblTitle, lblSub });
-            return p;
+            header.Controls.AddRange(new Control[] { lblT, lblS });
+            return header;
         }
 
         private Panel CreateMatchCard(MatchRecord match)
         {
+            MatchRecord captured = match;
+            decimal finalPrice = GetEffectivePrice(captured);
+
             Panel card = new Panel
             {
-                Size = new Size(280, 315),
-                Margin = new Padding(0, 0, 16, 16),
+                Size = new Size(282, 336),
+                Margin = new Padding(0, 0, 14, 14),
                 BackColor = colorNavyCard
             };
             card.Paint += DrawCardBorder;
 
-            PictureBox picMatch = new PictureBox
+            PictureBox banner = new PictureBox
             {
                 Location = new Point(10, 10),
-                Size = new Size(260, 122),
-                SizeMode = PictureBoxSizeMode.StretchImage,
-                Image = CreateFallbackSportsGraphic(match.Sport, match.City, match.Symbol, colorNavyElevated)
+                Size = new Size(262, 112),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Image = CreateFallbackSportsGraphic(captured.Sport, captured.Teams, captured.Symbol, colorNavyElevated)
             };
-            _ = LoadImageAsync(picMatch, match.ImageUrl);
-
-            PictureBox picPlayer = new PictureBox
-            {
-                Location = new Point(210, 6),
-                Size = new Size(44, 44),
-                SizeMode = PictureBoxSizeMode.StretchImage,
-                Image = CreateFallbackSportsGraphic(match.HighlightPlayer, match.Symbol, "★", colorOrange)
-            };
-            _ = LoadImageAsync(picPlayer, match.PlayerImageUrl);
-            picMatch.Controls.Add(picPlayer);
+            LoadRemoteImageAsync(banner, captured.ImageUrl);
 
             Label lblSportTag = new Label
             {
-                Location = new Point(12, 138),
-                Size = new Size(256, 20),
+                Location = new Point(12, 128),
+                Size = new Size(258, 20),
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
                 ForeColor = colorGold,
-                Text = $"{match.Symbol} {match.Sport.ToUpperInvariant()} • {match.Date} {match.Time}"
+                Text = $"{captured.Symbol} {captured.Sport.ToUpperInvariant()}"
             };
 
             Label lblTitle = new Label
             {
-                Location = new Point(12, 158),
-                Size = new Size(256, 24),
+                Location = new Point(12, 150),
+                Size = new Size(258, 42),
                 Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
                 ForeColor = Color.White,
-                Text = match.Title
+                Text = $"{captured.Title}: {captured.Teams}"
             };
 
-            Label lblTeamsVenue = new Label
+            Label lblVenueDate = new Label
             {
-                Location = new Point(12, 182),
-                Size = new Size(256, 44),
-                Font = new Font("Segoe UI", 8.8F),
+                Location = new Point(12, 196),
+                Size = new Size(258, 38),
+                Font = new Font("Segoe UI", 8.5F),
                 ForeColor = colorTextMuted,
-                Text = $"{match.Teams}\n{match.Venue}, {match.City}\nStar: {match.HighlightPlayer}"
+                Text = $"📍 {captured.Venue}, {captured.City}\n📅 {captured.Date} • {captured.Time}"
             };
 
-            decimal displayPrice = blackFridayActive ? Math.Round(match.Price * 0.75m, 2) : match.Price;
             Label lblPrice = new Label
             {
-                Location = new Point(12, 232),
-                Size = new Size(256, 24),
-                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-                ForeColor = Color.FromArgb(74, 222, 128),
+                Location = new Point(12, 240),
+                Size = new Size(258, 24),
+                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                ForeColor = colorGold,
                 Text = blackFridayActive
-                    ? $"${displayPrice:0.00} NZD (was ${match.Price:0.00})"
-                    : $"${match.Price:0.00} NZD"
+                    ? $"NZ${finalPrice:0.00}  (25% OFF)"
+                    : $"NZ${finalPrice:0.00}"
             };
 
-            Button btnAddCart = new Button
+            // PRIMARY ACTION: Opens Form4 (Seat Map -> Form5 Summary -> Form6 Payment -> Form7 QR)
+            Button btnSelectTicket = new Button
             {
-                Location = new Point(12, 262),
-                Size = new Size(256, 38),
+                Location = new Point(12, 274),
+                Size = new Size(168, 42),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = colorOrange,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
                 Cursor = Cursors.Hand,
-                Text = "Add to Cart"
+                Text = "Select Ticket →"
+            };
+            btnSelectTicket.FlatAppearance.BorderSize = 0;
+            btnSelectTicket.Click += (s, e) => OpenSeatSelectionForMatch(captured);
+
+            // SECONDARY ACTION: Saves to My Cart
+            Button btnAddCart = new Button
+            {
+                Location = new Point(186, 274),
+                Size = new Size(84, 42),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = colorNavyElevated,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Text = "+ Cart"
             };
             btnAddCart.FlatAppearance.BorderSize = 0;
             btnAddCart.Click += (s, e) =>
             {
-                CartItem existing = cartItems.FirstOrDefault(c => c.Match.Id == match.Id);
+                CartItem existing = cartItems.FirstOrDefault(c => c.Match.Id == captured.Id);
                 if (existing != null)
                 {
                     existing.Quantity++;
@@ -1528,133 +1608,121 @@ namespace KIWIARENAA
                 {
                     cartItems.Add(new CartItem
                     {
-                        Match = match,
+                        Match = captured,
                         Quantity = 1,
-                        UnitPrice = match.Price
+                        UnitPrice = finalPrice
                     });
                 }
-
-                UpdateNavBadges();
-                AddNotification($"Added '{match.Title}' ({match.Teams}) to My Cart.");
-                MessageBox.Show($"Added '{match.Title}' to My Cart!", "KIWIARENA", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                AddNotification($"Added '{captured.Title}' to My Cart.");
             };
 
-            card.Controls.AddRange(new Control[] { picMatch, lblSportTag, lblTitle, lblTeamsVenue, lblPrice, btnAddCart });
+            card.Controls.AddRange(new Control[]
+            {
+                banner, lblSportTag, lblTitle, lblVenueDate, lblPrice, btnSelectTicket, btnAddCart
+            });
             return card;
         }
 
         private Panel CreatePlayerCard(MatchRecord match)
         {
+            MatchRecord captured = match;
             Panel card = new Panel
             {
-                Size = new Size(222, 205),
-                Margin = new Padding(0, 0, 14, 14),
-                BackColor = colorNavyCard
+                Size = new Size(224, 210),
+                Margin = new Padding(0, 0, 12, 12),
+                BackColor = colorNavyCard,
+                Cursor = Cursors.Hand
             };
             card.Paint += DrawCardBorder;
 
             PictureBox pic = new PictureBox
             {
                 Location = new Point(12, 12),
-                Size = new Size(198, 118),
-                SizeMode = PictureBoxSizeMode.StretchImage,
-                Image = CreateFallbackSportsGraphic(match.HighlightPlayer, match.Sport, match.Symbol, colorNavyElevated)
+                Size = new Size(200, 118),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Image = CreateFallbackSportsGraphic(captured.HighlightPlayer, captured.Sport, captured.Symbol, colorNavyElevated)
             };
-            _ = LoadImageAsync(pic, match.PlayerImageUrl);
+            LoadRemoteImageAsync(pic, captured.PlayerImageUrl);
 
-            Label lblPlayer = new Label
+            Label lblName = new Label
             {
-                Location = new Point(12, 136),
-                Size = new Size(198, 24),
+                Location = new Point(12, 138),
+                Size = new Size(200, 24),
                 Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
                 ForeColor = Color.White,
-                Text = match.HighlightPlayer
+                Text = captured.HighlightPlayer
             };
 
-            Label lblSport = new Label
+            Label lblClub = new Label
             {
-                Location = new Point(12, 162),
-                Size = new Size(198, 26),
-                Font = new Font("Segoe UI", 9F),
+                Location = new Point(12, 164),
+                Size = new Size(200, 32),
+                Font = new Font("Segoe UI", 8.5F),
                 ForeColor = colorGold,
-                Text = $"{match.Symbol} {match.Sport} • {match.City}"
+                Text = $"{captured.Symbol} {captured.Teams}"
             };
 
-            card.Controls.AddRange(new Control[] { pic, lblPlayer, lblSport });
+            card.Click += (s, e) => OpenSeatSelectionForMatch(captured);
+            pic.Click += (s, e) => OpenSeatSelectionForMatch(captured);
+            lblName.Click += (s, e) => OpenSeatSelectionForMatch(captured);
+
+            card.Controls.AddRange(new Control[] { pic, lblName, lblClub });
             return card;
         }
 
-        private async Task LoadImageAsync(PictureBox targetBox, string url)
+        private async void LoadRemoteImageAsync(PictureBox target, string url)
         {
-            if (string.IsNullOrWhiteSpace(url) || targetBox == null || targetBox.IsDisposed)
+            if (string.IsNullOrWhiteSpace(url)) return;
+
+            if (ImageCache.TryGetValue(url, out Image cached))
             {
+                if (!target.IsDisposed) target.Image = cached;
                 return;
             }
 
             try
             {
-                if (ImageCache.TryGetValue(url, out Image cached) && cached != null)
-                {
-                    if (!targetBox.IsDisposed)
-                    {
-                        targetBox.Image = cached;
-                    }
-                    return;
-                }
-
                 byte[] bytes = await HttpClientInstance.GetByteArrayAsync(url);
                 using (MemoryStream ms = new MemoryStream(bytes))
-                using (Image loaded = Image.FromStream(ms))
                 {
-                    Bitmap copy = new Bitmap(loaded);
-                    ImageCache[url] = copy;
-                    if (!targetBox.IsDisposed)
+                    Image loaded = Image.FromStream(ms);
+                    ImageCache[url] = loaded;
+                    if (!target.IsDisposed)
                     {
-                        targetBox.Image = copy;
+                        target.Image = loaded;
                     }
                 }
             }
             catch
             {
-                // Keep drawn sports/player artwork if remote host blocks or times out
+                // Keep clean vector sports graphic fallback
             }
         }
 
-        private Bitmap CreateFallbackSportsGraphic(string primaryText, string secondaryText, string symbol, Color accentColor)
+        private Bitmap CreateFallbackSportsGraphic(string topText, string bottomText, string symbol, Color bgColor)
         {
-            Bitmap bmp = new Bitmap(260, 140);
+            Bitmap bmp = new Bitmap(280, 140);
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (LinearGradientBrush brush = new LinearGradientBrush(
-                    new Rectangle(0, 0, 260, 140),
+                    new Rectangle(0, 0, 280, 140),
+                    bgColor,
                     colorNavyDark,
-                    accentColor,
                     LinearGradientMode.ForwardDiagonal))
                 {
-                    g.FillRectangle(brush, 0, 0, 260, 140);
+                    g.FillRectangle(brush, 0, 0, 280, 140);
                 }
 
-                using (Pen ringPen = new Pen(Color.FromArgb(90, 255, 255, 255), 2))
-                {
-                    g.DrawEllipse(ringPen, 145, 10, 100, 100);
-                    g.DrawLine(ringPen, 0, 118, 260, 118);
-                }
-
-                using (Pen borderPen = new Pen(colorOrange, 2))
-                {
-                    g.DrawRectangle(borderPen, 1, 1, 258, 138);
-                }
-
-                using (Font symFont = new Font("Segoe UI Emoji", 22F))
-                using (Font titleFont = new Font("Segoe UI", 10.5F, FontStyle.Bold))
-                using (Font subFont = new Font("Segoe UI", 8.5F, FontStyle.Bold))
+                using (Font symFont = new Font("Segoe UI Emoji", 28F, FontStyle.Bold))
+                using (Font titleFont = new Font("Segoe UI", 11F, FontStyle.Bold))
+                using (Font subFont = new Font("Segoe UI", 9F))
                 using (SolidBrush whiteBrush = new SolidBrush(Color.White))
                 using (SolidBrush goldBrush = new SolidBrush(colorGold))
                 {
-                    g.DrawString(symbol, symFont, whiteBrush, new PointF(14, 12));
-                    g.DrawString(primaryText, titleFont, whiteBrush, new PointF(16, 66));
-                    g.DrawString(secondaryText, subFont, goldBrush, new PointF(16, 92));
+                    g.DrawString(symbol, symFont, whiteBrush, new PointF(16, 20));
+                    g.DrawString(topText, titleFont, goldBrush, new PointF(18, 82));
+                    g.DrawString(bottomText, subFont, whiteBrush, new PointF(18, 106));
                 }
             }
             return bmp;
@@ -1664,9 +1732,9 @@ namespace KIWIARENAA
         {
             if (sender is Control ctrl)
             {
-                using (Pen pen = new Pen(colorBorder, 1))
+                using (Pen p = new Pen(colorBorder, 1))
                 {
-                    e.Graphics.DrawRectangle(pen, 0, 0, ctrl.Width - 1, ctrl.Height - 1);
+                    e.Graphics.DrawRectangle(p, 0, 0, ctrl.Width - 1, ctrl.Height - 1);
                 }
             }
         }
@@ -1694,12 +1762,15 @@ namespace KIWIARENAA
             public MatchRecord Match { get; set; }
             public int Quantity { get; set; }
             public decimal UnitPrice { get; set; }
+            public decimal Subtotal => Quantity * UnitPrice;
         }
 
         private sealed class TicketRecord
         {
             public string TicketCode { get; set; }
-            public MatchRecord Match { get; set; }
+            public string MatchTitle { get; set; }
+            public string Venue { get; set; }
+            public string SeatingZone { get; set; }
             public int Quantity { get; set; }
             public decimal TotalPaid { get; set; }
             public string PurchasedAt { get; set; }

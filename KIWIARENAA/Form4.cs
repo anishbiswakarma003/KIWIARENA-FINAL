@@ -94,18 +94,30 @@ namespace KIWIARENAA
                 }
 
                 SelectionConfirmed = true;
-                decimal total = SelectedTotalPrice;
-                lblStatusMessage.ForeColor = Color.FromArgb(74, 222, 128);
-                lblStatusMessage.Text =
-                    $"Selected {qty} ticket(s) in {selectedZoneName}\n" +
-                    $"Match: {matchTitle} ({matchTeams})\n" +
-                    $"Total Rate: ${total:0.00} NZD";
+                decimal subtotal = Math.Round(currentZoneUnitPrice * qty, 2);
+                decimal discount = Math.Round(subtotal * 0.10m, 2);
+                decimal bookingFee = Math.Round((subtotal - discount) * 0.05m, 2);
 
-                MessageBox.Show(
-                    $"Confirmed {qty} x {selectedZoneName} ticket(s) for {matchTitle} (${total:0.00} NZD).",
-                    "KIWIARENA Seating",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                using (Form6 paymentForm = new Form6(
+                    matchTitle,
+                    $"{matchVenue}, {matchCity}",
+                    selectedZoneName,
+                    qty,
+                    currentZoneUnitPrice,
+                    discount,
+                    bookingFee,
+                    availableSeatsInZone,
+                    totalCapacityInZone,
+                    18400,
+                    22000))
+                {
+                    paymentForm.ShowDialog(this);
+                    if (paymentForm.PaymentCompleted)
+                    {
+                        this.DialogResult = DialogResult.OK;
+                        this.Close();
+                    }
+                }
             };
         }
 

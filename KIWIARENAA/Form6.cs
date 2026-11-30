@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Globalization;
+using System.IO;
 
 namespace KIWIARENAA
 {
@@ -207,6 +208,9 @@ namespace KIWIARENAA
 
         private void SubmitPaymentTransaction()
         {
+            PaymentCompleted = false;
+            TransactionReference = string.Empty;
+
             List<string> errors = ValidatePaymentInputs();
             if (errors.Count > 0)
             {
@@ -214,27 +218,39 @@ namespace KIWIARENAA
                 return;
             }
 
-            if (ticketQuantity > zoneAvailableSeats || ticketQuantity > stadiumAvailableSeats)
+            if (ticketQuantity <= 0 || ticketQuantity > zoneAvailableSeats || ticketQuantity > stadiumAvailableSeats)
             {
                 List<string> seatErrors = new List<string>
-                {
-                    $"Requested {ticketQuantity} ticket(s), but only {zoneAvailableSeats} seat(s) remain in {seatingZone} ({stadiumAvailableSeats} in stadium)."
-                };
+        {
+            $"Requested {ticketQuantity} ticket(s), but only {zoneAvailableSeats} seat(s) remain in {seatingZone} ({stadiumAvailableSeats} in stadium)."
+        };
                 ShowValidationErrors(seatErrors);
                 return;
             }
 
             HideValidationErrors();
 
-            zoneAvailableSeats -= ticketQuantity;
-            stadiumAvailableSeats -= ticketQuantity;
-            PaymentCompleted = true;
-            TransactionReference = "TXN-" + Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();
-
+            string generatedRef = "TXN-" + Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();
             decimal subtotal = Math.Round(unitTicketPrice * ticketQuantity, 2);
             decimal appliedDiscount = Math.Min(subtotal, discountAmount);
             decimal finalTotal = Math.Max(0m, Math.Round(subtotal - appliedDiscount + bookingFeeAmount, 2));
 
+            bool paymentSucceeded = ProcessCardCharge(generatedRef, finalTotal);
+            if (!paymentSucceeded)
+            {
+                ShowValidationErrors(new List<string>
+        {
+            "• Card payment could not be completed. No tickets were issued."
+        });
+                return;
+            }
+
+            zoneAvailableSeats -= ticketQuantity;
+            stadiumAvailableSeats -= ticketQuantity;
+            TransactionReference = generatedRef;
+            PaymentCompleted = true;
+
+            AppendIssuedTicketToCsv(TransactionReference, finalTotal);
             RefreshSummaryAndInventory();
 
             lblReceiptLine.ForeColor = colorSuccess;
@@ -255,7 +271,45 @@ namespace KIWIARENAA
                 "KIWIARENA Payment Confirmed",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
+
+            if (PaymentCompleted && !string.IsNullOrWhiteSpace(TransactionReference))
+            {
+                using (Form7 qrForm = new Form7())
+                {
+                    qrForm.ShowDialog(this);
+                }
+            }
         }
+
+        private bool ProcessCardCharge(string referenceCode, decimal amountNzd)
+        {
+            return !string.IsNullOrWhiteSpace(referenceCode) && amountNzd >= 0m;
+        }
+
+        private void AppendIssuedTicketToCsv(string ticketCode, decimal totalPaid)
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string dataDir = Path.Combine(baseDir, "Data");
+            if (!Directory.Exists(dataDir))
+            {
+                Directory.CreateDirectory(dataDir);
+            }
+
+            string csvPath = Path.Combine(dataDir, "issued_tickets.csv");
+            if (!File.Exists(csvPath))
+            {
+                File.WriteAllText(csvPath, "TicketCode,MatchTitle,Venue,SeatingZone,Quantity,TotalPaid,PurchasedAt" + Environment.NewLine);
+            }
+
+            string safeTitle = matchTitle.Replace(",", " ");
+            string safeVenue = venueName.Replace(",", " ");
+            string safeZone = seatingZone.Replace(",", " ");
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+            string row = $"{ticketCode},{safeTitle},{safeVenue},{safeZone},{ticketQuantity},{totalPaid.ToString("0.00", CultureInfo.InvariantCulture)},{stamp}";
+            File.AppendAllText(csvPath, row + Environment.NewLine);
+        }
+
 
         private List<string> ValidatePaymentInputs()
         {
